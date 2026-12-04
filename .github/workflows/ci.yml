@@ -13,8 +13,42 @@ permissions:
   contents: read
 
 jobs:
+  devsecops:
+    name: DevSecOps Security Scans
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret scan (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Python SAST scan (Bandit)
+        run: |
+          python -m pip install --upgrade pip bandit
+          bandit -r app src -ll -s B614
+
+      - name: IaC & Config misconfiguration scan (Trivy)
+        uses: aquasecurity/trivy-action@0.29.0
+        with:
+          scan-type: config
+          scan-ref: .
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: "0"
+
   test-and-build:
-    name: Test & Docker Smoke
+    name: Test, Docker Smoke & Image Scan
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -34,7 +68,11 @@ jobs:
           python -m pip install torch torchvision \
             --index-url https://download.pytorch.org/whl/cpu \
             --extra-index-url https://pypi.org/simple
-          python -m pip install -r requirements-deployment.txt pytest
+          python -m pip install -r requirements-deployment.txt pytest pip-audit
+
+      - name: Dependency vulnerability audit (pip-audit)
+        continue-on-error: true
+        run: pip-audit --progress-spinner off
 
       - name: Check Python syntax
         run: python -m compileall -q app src app.py
@@ -95,6 +133,29 @@ jobs:
           tags: mediscan:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Container vulnerability scan (Trivy)
+        uses: aquasecurity/trivy-action@0.29.0
+        with:
+          image-ref: mediscan:ci
+          format: table
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+          exit-code: "0"
+
+      - name: Generate CycloneDX SBOM
+        uses: aquasecurity/trivy-action@0.29.0
+        with:
+          image-ref: mediscan:ci
+          format: cyclonedx
+          output: sbom-mediscan.cdx.json
+
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mediscan-sbom
+          path: sbom-mediscan.cdx.json
+          retention-days: 14
 
       - name: Smoke-test container user, health, and metrics
         run: |

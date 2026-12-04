@@ -5,6 +5,12 @@ services:
     build:
       context: .
     image: mediscan:local
+    environment:
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-eu-north-1}
+      S3_BUCKET_NAME: ${S3_BUCKET_NAME:-}
+      S3_MODEL_KEY: ${S3_MODEL_KEY:-efficientnet_b0_best.pth}
     ports:
       - "${MEDISCAN_WEB_PORT:-8501}:8501"
       - "${MEDISCAN_METRICS_PORT:-8000}:8000"

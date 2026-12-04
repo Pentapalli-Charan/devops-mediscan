@@ -83,3 +83,38 @@ def test_model_inference_and_gradcam_pipeline():
     assert explanation["heatmap"].shape == (224, 224)
     assert explanation["overlay"].shape == (224, 224, 3)
     assert explanation["target_class_name"] in CLASS_NAMES
+
+
+def test_ensure_checkpoint_from_s3_downloads_when_missing(tmp_path, monkeypatch):
+    pytest.importorskip("src.data.preprocessing_day3")
+    from app.utils import ensure_checkpoint_from_s3
+
+    calls = []
+
+    class FakeS3Client:
+        def download_file(self, bucket, key, filename):
+            calls.append((bucket, key, filename))
+            Path(filename).write_bytes(b"checkpoint-bytes")
+
+    class FakeBoto3:
+        @staticmethod
+        def client(service_name, region_name=None):
+            assert service_name == "s3"
+            assert region_name == "eu-north-1"
+            return FakeS3Client()
+
+    monkeypatch.setitem(sys.modules, "boto3", FakeBoto3)
+    monkeypatch.setenv("S3_BUCKET_NAME", "mediscan-models-charan-2026")
+    monkeypatch.setenv("S3_MODEL_KEY", "efficientnet_b0_best.pth")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-north-1")
+
+    target = tmp_path / "models" / "checkpoints" / "efficientnet_b0_best.pth"
+    resolved = ensure_checkpoint_from_s3(target)
+
+    assert resolved == target
+    assert target.read_bytes() == b"checkpoint-bytes"
+    assert calls == [("mediscan-models-charan-2026", "efficientnet_b0_best.pth", str(target))]
+
+    # Second call should use existing local file without hitting S3 again
+    ensure_checkpoint_from_s3(target)
+    assert len(calls) == 1

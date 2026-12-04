@@ -13,6 +13,7 @@ Provides helper functions for:
 import io
 import json
 import logging
+import os
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -82,6 +83,36 @@ def get_inference_device() -> torch.device:
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
+def ensure_checkpoint_from_s3(
+    checkpoint_path: Union[str, Path] = "models/checkpoints/efficientnet_b0_best.pth",
+    bucket_name: Optional[str] = None,
+    object_key: Optional[str] = None,
+    region_name: Optional[str] = None,
+) -> Path:
+    """Download the model checkpoint from S3 if missing locally and S3 is configured."""
+    ckpt_file = resolve_project_path(checkpoint_path)
+    if ckpt_file.exists():
+        return ckpt_file
+
+    bucket = (bucket_name if bucket_name is not None else os.getenv("S3_BUCKET_NAME", "")).strip()
+    if not bucket:
+        return ckpt_file
+
+    key = (object_key if object_key is not None else os.getenv("S3_MODEL_KEY", "")).strip()
+    if not key:
+        key = ckpt_file.name
+
+    region = (region_name if region_name is not None else os.getenv("AWS_DEFAULT_REGION", "eu-north-1")).strip() or None
+
+    import boto3
+
+    ckpt_file.parent.mkdir(parents=True, exist_ok=True)
+    logger.info("Downloading checkpoint s3://%s/%s to %s", bucket, key, ckpt_file)
+    s3_client = boto3.client("s3", region_name=region)
+    s3_client.download_file(bucket, key, str(ckpt_file))
+    return ckpt_file
+
+
 def load_mediscan_model(
     checkpoint_path: Union[str, Path] = "models/checkpoints/efficientnet_b0_best.pth",
     config_path: Union[str, Path] = "config/config.yaml",
@@ -112,7 +143,7 @@ def load_mediscan_model(
     if device is None:
         device = get_inference_device()
 
-    ckpt_file = resolve_project_path(checkpoint_path)
+    ckpt_file = ensure_checkpoint_from_s3(checkpoint_path)
     if not ckpt_file.exists():
         raise FileNotFoundError(f"Model checkpoint not found at: {ckpt_file}")
 

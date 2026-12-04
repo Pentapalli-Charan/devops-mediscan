@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    name: Test & Docker Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: requirements-deployment.txt
+
+      - name: Install deployment and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch torchvision \
+            --index-url https://download.pytorch.org/whl/cpu \
+            --extra-index-url https://pypi.org/simple
+          python -m pip install -r requirements-deployment.txt pytest
+
+      - name: Check Python syntax
+        run: python -m compileall -q app src app.py
+
+      - name: Validate YAML and JSON configs
+        run: |
+          python -c "
+          import json, pathlib, yaml
+          yaml_files = [
+              pathlib.Path('config/config.yaml'),
+              pathlib.Path('monitoring/prometheus.yml'),
+              *sorted(pathlib.Path('k8s').glob('*.yaml')),
+          ]
+          for path in yaml_files:
+              list(yaml.safe_load_all(path.read_text(encoding='utf-8')))
+              print('Validated YAML:', path)
+          json.loads(pathlib.Path('monitoring/grafana/dashboards/mediscan.json').read_text(encoding='utf-8'))
+          print('Validated JSON: monitoring/grafana/dashboards/mediscan.json')
+          "
+
+      - name: Run test suite
+        env:
+          NO_ALBUMENTATIONS_UPDATE: "1"
+        run: python -m pytest -v
+
+      - name: Validate Docker Compose configuration
+        run: docker compose config --quiet
+
+      - name: Ensure checkpoint exists for CI Docker build
+        run: |
+          if [ ! -f models/checkpoints/efficientnet_b0_best.pth ]; then
+            mkdir -p models/checkpoints
+            python -c "
+          import torch
+          from src.models.efficientnet import build_model
+          model = build_model('config/config.yaml', pretrained=False)
+          torch.save(
+              {
+                  'architecture': 'efficientnet_b0',
+                  'num_classes': 7,
+                  'model_state_dict': model.state_dict(),
+              },
+              'models/checkpoints/efficientnet_b0_best.pth',
+          )
+          print('Generated placeholder checkpoint for CI Docker build')
+          "
+          fi
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build application image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: mediscan:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke-test container user, health, and metrics
+        run: |
+          uid="$(docker run --rm mediscan:ci id -u)"
+          test "$uid" = "10001"
+
+          cid="$(docker run -d -p 8501:8501 -p 8000:8000 mediscan:ci)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:8501/_stcore/health >/dev/null \
+              && curl -fsS http://127.0.0.1:8000/metrics | grep -q 'mediscan_inference_requests_total'; then
+              echo "Container health and metrics endpoints verified."
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "Container failed readiness check; logs follow:"
+          docker logs "$cid"
+          exit 1

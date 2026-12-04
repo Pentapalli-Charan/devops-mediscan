@@ -144,8 +144,8 @@ kubectl port-forward -n mediscan svc/prometheus 9090:9090
 kubectl port-forward -n mediscan svc/grafana 3000:3000
 ```
 
-The GitHub Actions workflow builds the Docker image on pushes to `main` and on
-pull requests. It does not publish an image.
+GitHub Actions runs the complete Python test suite and builds the Docker image
+on pushes to any branch and on pull requests. It does not publish an image.
 
 ---
 

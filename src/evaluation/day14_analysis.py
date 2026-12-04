@@ -87,7 +87,7 @@ def compute_file_md5(filepath: Union[str, Path]) -> str:
     p = Path(filepath)
     if not p.exists():
         raise FileNotFoundError(f"File not found: {p}")
-    h = hashlib.md5()
+    h = hashlib.md5(usedforsecurity=False)
     with open(p, "rb") as f:
         for chunk in iter(lambda: f.read(65536), b""):
             h.update(chunk)

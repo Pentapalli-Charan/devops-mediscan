@@ -28,7 +28,7 @@ def start_metrics_server(port: int = 8000) -> None:
     global _server_started
     with _server_lock:
         if not _server_started:
-            start_http_server(port=port, addr="0.0.0.0")
+            start_http_server(port=port, addr="0.0.0.0")  # nosec B104 - Prometheus scrapes across container network
             _server_started = True
 
 

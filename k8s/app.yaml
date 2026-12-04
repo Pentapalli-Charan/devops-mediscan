@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mediscan
+  namespace: mediscan
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mediscan
+  template:
+    metadata:
+      labels:
+        app: mediscan
+    spec:
+      containers:
+        - name: mediscan
+          image: mediscan:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: web
+              containerPort: 8501
+            - name: metrics
+              containerPort: 8000
+          readinessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: web
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: web
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mediscan
+  namespace: mediscan
+spec:
+  selector:
+    app: mediscan
+  ports:
+    - name: web
+      port: 8501
+      targetPort: web
+    - name: metrics
+      port: 8000
+      targetPort: metrics
+  type: ClusterIP

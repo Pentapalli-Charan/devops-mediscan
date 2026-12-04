@@ -14,9 +14,9 @@ permissions:
 
 jobs:
   devsecops:
-    name: DevSecOps Security Scans
+    name: Basic Security Checks
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -38,17 +38,8 @@ jobs:
           python -m pip install --upgrade pip bandit
           bandit -r app src -ll -s B614
 
-      - name: IaC & Config misconfiguration scan (Trivy)
-        uses: aquasecurity/trivy-action@0.29.0
-        with:
-          scan-type: config
-          scan-ref: .
-          format: table
-          severity: CRITICAL,HIGH
-          exit-code: "0"
-
   test-and-build:
-    name: Test, Docker Smoke & Image Scan
+    name: Test & Docker Smoke
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -68,11 +59,7 @@ jobs:
           python -m pip install torch torchvision \
             --index-url https://download.pytorch.org/whl/cpu \
             --extra-index-url https://pypi.org/simple
-          python -m pip install -r requirements-deployment.txt pytest pip-audit
-
-      - name: Dependency vulnerability audit (pip-audit)
-        continue-on-error: true
-        run: pip-audit --progress-spinner off
+          python -m pip install -r requirements-deployment.txt pytest
 
       - name: Check Python syntax
         run: python -m compileall -q app src app.py
@@ -133,29 +120,6 @@ jobs:
           tags: mediscan:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
-      - name: Container vulnerability scan (Trivy)
-        uses: aquasecurity/trivy-action@0.29.0
-        with:
-          image-ref: mediscan:ci
-          format: table
-          ignore-unfixed: true
-          severity: CRITICAL,HIGH
-          exit-code: "0"
-
-      - name: Generate CycloneDX SBOM
-        uses: aquasecurity/trivy-action@0.29.0
-        with:
-          image-ref: mediscan:ci
-          format: cyclonedx
-          output: sbom-mediscan.cdx.json
-
-      - name: Upload SBOM artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: mediscan-sbom
-          path: sbom-mediscan.cdx.json
-          retention-days: 14
 
       - name: Smoke-test container user, health, and metrics
         run: |

@@ -23,3 +23,9 @@ deployment/hf_space/app/assets/samples/
 *.pth
 *.pt
 *.ckpt
+
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.lock.hcl
